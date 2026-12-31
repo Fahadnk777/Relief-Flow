@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Relief Flow</title>
+  <style>
+    :root { --bg:#FAF8FF; --card:#FFF; --indigo:#312E81; --magenta:#DB2777; --border:#E2E8F0; }
+    * { box-sizing:border-box; margin:0; padding:0; font-family:"Segoe UI",system-ui,sans-serif; }
+    body { background:var(--bg); color:#1E1B4B; padding:20px; }
+    .header { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+    .grid { display:grid; grid-template-columns:2.2fr 1fr; gap:18px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:18px; }
+    canvas { width:100%; height:470px; border-radius:12px; border:2px solid var(--indigo); display:block; }
+    .banner { padding:10px 14px; border-left:5px solid var(--magenta); background:#F5F3FF; border-radius:8px; margin-bottom:12px; }
+    .btns { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 12px; }
+    .btn { border:1px solid var(--border); background:#fff; border-radius:8px; padding:8px 11px; font-weight:700; cursor:pointer; }
+    .btn.active { background:linear-gradient(135deg,#312E81,#DB2777); color:#fff; }
+    .help-fab { position:fixed; right:20px; bottom:20px; width:48px; height:48px; border-radius:50%; background:#312E81; color:#fff; border:none; font-size:22px; cursor:pointer; }
+    .modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); align-items:center; justify-content:center; }
+    .modal.open { display:flex; }
+    .modal-box { background:#fff; padding:20px; border-radius:12px; max-width:420px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <svg width="44" height="44" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="#F5F3FF" stroke="#312E81" stroke-width="4"/><path d="M22 70L75 26" stroke="#DB2777" stroke-width="10" stroke-linecap="round"/></svg>
+    <h1>Relief Flow</h1>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <div class="banner" id="banner">Ready.</div>
+      <canvas id="map" width="760" height="470"></canvas>
+      <div class="btns" id="disaster-btns"></div>
+      <div class="btns" id="node-btns"></div>
+      <div class="btns" id="road-btns"></div>
+      <div class="btns">
+        <button class="btn" id="send-truck">Send Relief Truck</button>
+        <button class="btn" id="send-heli">Send Helicopter</button>
+        <button class="btn" id="reset-btn">Reset</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Cargo Packer</h3>
+      <label>Capacity: <span id="cap-val">30 kg</span></label>
+      <input type="range" id="cap" min="10" max="50" value="30" style="width:100%;margin:10px 0;" />
+      <button class="btn" id="pack-btn">Pack Optimal Cargo</button>
+      <p id="pack-out" style="margin-top:12px;"></p>
+    </div>
+  </div>
+  <button class="help-fab" id="help-open">?</button>
+  <div class="modal" id="help-modal"><div class="modal-box"><h3>How to Use</h3><p style="margin:10px 0;">Select a disaster and target, block/clear roads, dispatch a truck or helicopter, and pack cargo with the slider.</p><button class="btn" id="help-close">Close</button></div></div>
+  <script src="./map_engine.js"></script>
+  <script>
+    const E = window.ReliefMapEngine;
+    const ctx = document.getElementById("map").getContext("2d");
+    const disasters = [
+      { id:"flood", name:"Flood", icon:"🌊", tint:"rgba(14,165,233,0.12)" },
+      { id:"landslide", name:"Landslide", icon:"🪨", tint:"rgba(146,64,14,0.12)" },
+      { id:"earthquake", name:"Earthquake", icon:"🏚️", tint:"rgba(180,83,9,0.10)" },
+      { id:"wildfire", name:"Wildfire", icon:"🔥", tint:"rgba(239,68,68,0.12)" }
+    ];
+    let dIdx = 0, targetId = 7, path = [], vehicle = null, activePath = [], progress = 0, raf = null;
+    const cargo = [{n:"Medical Kits",w:5,v:90},{n:"Water Bottles",w:10,v:80},{n:"Food Packs",w:15,v:70},{n:"Tents & Gear",w:20,v:60}];
+
+    function stopAnim() { vehicle = null; activePath = []; if (raf) cancelAnimationFrame(raf); }
+    function updateRoute() {
+      const res = E.dijkstra(0, targetId); path = res.path;
+      const b = document.getElementById("banner");
+      b.textContent = path.length ? `${disasters[dIdx].icon} Shortest route: ${res.dist} km` : `${disasters[dIdx].icon} Roads blocked! Send Helicopter.`;
+    }
+    function renderBtns() {
+      const dBox = document.getElementById("disaster-btns"); dBox.innerHTML = "";
+      disasters.forEach((d, i) => { const btn = document.createElement("button"); btn.className = "btn" + (i===dIdx?" active":""); btn.textContent = `${d.icon} ${d.name}`; btn.onclick = () => { dIdx=i; renderBtns(); updateRoute(); }; dBox.appendChild(btn); });
+      const nBox = document.getElementById("node-btns"); nBox.innerHTML = "";
+      E.nodes.filter(n=>n.id!==0).forEach(n => { const btn = document.createElement("button"); btn.className = "btn" + (n.id===targetId?" active":""); btn.textContent = n.name; btn.onclick = () => { targetId=n.id; stopAnim(); renderBtns(); updateRoute(); }; nBox.appendChild(btn); });
+      const rBox = document.getElementById("road-btns"); rBox.innerHTML = "";
+      E.edges.forEach(e => { const btn = document.createElement("button"); btn.className = "btn"; btn.textContent = (e.blocked?"Clear ":"Block ") + E.nodes[e.u].tag + "-" + E.nodes[e.v].tag; btn.onclick = () => { e.blocked=!e.blocked; renderBtns(); updateRoute(); }; rBox.appendChild(btn); });
+    }
+    function dispatch(kind) {
+      updateRoute();
+      if (kind === "truck" && path.length < 2) return;
+      stopAnim(); vehicle = kind; activePath = [...path]; progress = 0; const t0 = performance.now();
+      const step = (now) => {
+        progress = Math.min(1, (now - t0) / 3000);
+        E.drawScene(ctx, 760, 470, { tint:disasters[dIdx].tint, targetId, path, vehicle, activePath, progress, onBlockedStop: () => { stopAnim(); updateRoute(); } }, now);
+        if (progress < 1 && vehicle) raf = requestAnimationFrame(step); else stopAnim();
+      };
+      raf = requestAnimationFrame(step);
+    }
+    document.getElementById("send-truck").onclick = () => dispatch("truck");
+    document.getElementById("send-heli").onclick = () => dispatch("heli");
+    document.getElementById("reset-btn").onclick = () => { E.edges.forEach(e=>e.blocked=false); targetId=7; dIdx=0; stopAnim(); renderBtns(); updateRoute(); };
+    document.getElementById("cap").oninput = (e) => document.getElementById("cap-val").textContent = e.target.value + " kg";
+    document.getElementById("pack-btn").onclick = () => {
+      const cap = +document.getElementById("cap").value, n = cargo.length;
+      const dp = Array.from({length:n+1},()=>Array(cap+1).fill(0));
+      for (let i=1;i<=n;i++) for (let w=0;w<=cap;w++) dp[i][w] = cargo[i-1].w<=w ? Math.max(dp[i-1][w], dp[i-1][w-cargo[i-1].w]+cargo[i-1].v) : dp[i-1][w];
+      document.getElementById("pack-out").textContent = `Max Utility: ${dp[n][cap]} pts`;
+    };
+    document.getElementById("help-open").onclick = () => document.getElementById("help-modal").classList.add("open");
+    document.getElementById("help-close").onclick = () => document.getElementById("help-modal").classList.remove("open");
+    renderBtns(); updateRoute();
+    (function loop(now){ E.drawScene(ctx, 760, 470, { tint:disasters[dIdx].tint, targetId, path, vehicle, activePath, progress, onBlockedStop:()=>{} }, now); requestAnimationFrame(loop); })(0);
+  </script>
+</body>
+</html>
